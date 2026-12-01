@@ -14,16 +14,15 @@ use anyhow::{Context, Result, ensure};
 use lock::lock;
 pub(crate) use remove::remove_others;
 
-/// The one store everything downloads into: Koharu's root's `store`, and the
-/// OS cache folder's `koharu/store` otherwise, which is a per-user install's
-/// store too.
+/// The one store everything downloads into: the default Koharu cache folder's
+/// `koharu/store`, shared with any existing Koharu installation so multi-GB
+/// models and native runtimes are not downloaded twice.
 pub(crate) fn root() -> &'static Path {
-    static ROOT: LazyLock<PathBuf> = LazyLock::new(|| match crate::root() {
-        Some(folder) => folder.join("store"),
-        None => dirs::cache_dir()
+    static ROOT: LazyLock<PathBuf> = LazyLock::new(|| {
+        dirs::cache_dir()
             .unwrap_or_else(std::env::temp_dir)
             .join("koharu")
-            .join("store"),
+            .join("store")
     });
     &ROOT
 }

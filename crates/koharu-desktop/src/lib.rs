@@ -10,7 +10,7 @@ mod screen;
 
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use koharu_pipeline::{Pipeline, PipelineConfig};
 use koharu_renderer::{Gpu, Renderer};
 use sentry::protocol::GpuContext;
@@ -27,15 +27,11 @@ pub fn run(context: tauri::Context<CefRuntime>) -> Result<()> {
     // scheduler runs on.
     tauri::async_runtime::set(tokio::runtime::Handle::current());
 
-    // Beside the store in Koharu's root, and in the app's local data folder
-    // otherwise, which is a per-user install's folder too. That is Tauri's
-    // `app_local_data_dir`, which needs the app this builds.
-    let data = match koharu_runtime::root() {
-        Some(folder) => folder.to_path_buf(),
-        None => dirs::data_local_dir()
-            .context("the user's local data folder is unknown")?
-            .join(&context.config().identifier),
-    };
+    // Isolated app state (`<exe_dir>/koharu-portable-data` when writable, or
+    // `koharu-portable` under local app data) so this build never collides with
+    // an installed official Koharu.
+    let data = koharu_config::data_dir()?;
+    fs_err::create_dir_all(&data)?;
     let library = Library::new(data.join("projects"))?;
 
     // The process's, which the pipeline draws a painted area's page with.
@@ -72,6 +68,12 @@ pub fn run(context: tauri::Context<CefRuntime>) -> Result<()> {
         move || screen.screenshot()
     });
 
+    let cef_cache = data.join(if cfg!(debug_assertions) {
+        "cef-debug"
+    } else {
+        "cef"
+    });
+    fs_err::create_dir_all(&cef_cache)?;
     let cef = Cef::default()
         .with_settings(|settings| {
             // Lets the main webview render off-screen; a process-wide setting.
@@ -79,9 +81,10 @@ pub fn run(context: tauri::Context<CefRuntime>) -> Result<()> {
             // The macOS keychain item holding the cookies' key. Every Chromium
             // app shares the default one, and macOS asks for the user's
             // password when another app made it.
-            settings.keychain_service_name = "Koharu Safe Storage".into();
-            settings.keychain_account_name = "Koharu".into();
+            settings.keychain_service_name = "Koharu Portable Safe Storage".into();
+            settings.keychain_account_name = "Koharu Portable".into();
         })
+        .root_cache_path(cef_cache)
         .on_window_event({
             let app = Arc::clone(&app);
             move |label, _, window, event| screen::on_window_event(&app, label, window, event)
@@ -97,19 +100,13 @@ pub fn run(context: tauri::Context<CefRuntime>) -> Result<()> {
         None => cef,
     };
     #[cfg(debug_assertions)]
-    let cef = cef
-        .remote_debugging(tauri_runtime_cef::RemoteDebugging::Port {
-            port: 4000,
-            allowed_origins: Vec::new(),
-        })
-        // A profile apart from the installed app's, which pins remote
-        // debugging off in its local state on every launch.
-        .root_cache_path(
-            dirs::cache_dir()
-                .context("the user's cache directory is unknown")?
-                .join(&context.config().identifier)
-                .join("cef-debug"),
-        );
+    let cef = cef.remote_debugging(tauri_runtime_cef::RemoteDebugging::Port {
+        port: 4000,
+        allowed_origins: Vec::new(),
+    });
+
+    let log_dir = data.join("logs");
+    fs_err::create_dir_all(&log_dir)?;
 
     tauri::Builder::<CefRuntime>::new()
         .runtime(cef)
@@ -117,7 +114,10 @@ pub fn run(context: tauri::Context<CefRuntime>) -> Result<()> {
             tauri_plugin_log::Builder::new()
                 .level(LevelFilter::Info)
                 .max_file_size(1_000_000)
-                .targets([Target::new(TargetKind::LogDir { file_name: None })])
+                .targets([Target::new(TargetKind::Folder {
+                    path: log_dir,
+                    file_name: None,
+                })])
                 .build(),
         )
         // Another build of Koharu, on another CEF profile.
@@ -138,7 +138,6 @@ pub fn run(context: tauri::Context<CefRuntime>) -> Result<()> {
         )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(koharu_sentry::plugin())
         .on_web_content_process_terminate(koharu_sentry::web_content_process_terminated)
         .manage(app)

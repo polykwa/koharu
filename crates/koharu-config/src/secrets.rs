@@ -14,7 +14,7 @@ use crate::{Error, Result, home, lock, read_file, save};
 pub use secrecy::{ExposeSecret, SecretString};
 
 /// The credential holding the file's key.
-const SERVICE: &str = "koharu";
+const SERVICE: &str = "koharu-portable";
 const ACCOUNT: &str = "secrets";
 
 type Secrets = BTreeMap<String, String>;

@@ -7,6 +7,7 @@ use std::{
     ffi::OsString,
     io::{self, Write as _},
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use atomicwrites::{AtomicFile, OverwriteBehavior};
@@ -38,10 +39,38 @@ pub fn update<T: Section>(edit: impl FnOnce(&mut T)) -> Result<()> {
     write(&home()?.join("config.toml"), edit)
 }
 
+/// The dedicated app-state folder for this portable build (`<exe_dir>/koharu-portable-data`
+/// when writable, otherwise under the user's local data/home directory as `koharu-portable`),
+/// keeping config, secrets, projects, logs, and browser data isolated from official Koharu.
+pub fn data_dir() -> Result<PathBuf> {
+    static DIR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+        if let Ok(executable) = std::env::current_exe()
+            && let Some(folder) = executable.parent()
+            && is_writable(folder)
+        {
+            return Some(folder.join("koharu-portable-data"));
+        }
+        dirs::data_local_dir()
+            .map(|dir| dir.join("koharu-portable"))
+            .or_else(|| dirs::home_dir().map(|home| home.join(".koharu-portable")))
+    });
+    DIR.clone().ok_or(Error::NoHome)
+}
+
+fn is_writable(folder: &Path) -> bool {
+    let probe = folder.join(format!(".koharu-probe-{}", std::process::id()));
+    match OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(file) => {
+            drop(file);
+            let _ = fs_err::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 fn home() -> Result<PathBuf> {
-    dirs::home_dir()
-        .map(|home| home.join(".koharu"))
-        .ok_or(Error::NoHome)
+    data_dir()
 }
 
 fn read<T: Section>(path: &Path) -> Result<T> {
