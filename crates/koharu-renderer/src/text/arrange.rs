@@ -102,6 +102,7 @@ pub(super) fn arrange(
     let mut baseline = None;
     let mut lines = Vec::new();
     let mut line_boxes = Vec::new();
+    let mut line_ranges = Vec::new();
     let (mut ruby_runs, mut ruby_text_runs) = (Vec::new(), Vec::new());
     let (mut mark_runs, mut mark_text_runs) = (Vec::new(), Vec::new());
     for line in &placed.lines {
@@ -116,6 +117,7 @@ pub(super) fn arrange(
         let pieces = pieces(shaped, &mut buffer, line, last, text.clone())?;
         // Trailing white space hangs past the line's end.
         let visible = text.start..last.visible_end;
+        line_ranges.push(utf16(&styled.text, visible.start)..utf16(&styled.text, visible.end));
         let mut clusters = Vec::new();
         let (first, start) = position(
             shaped,
@@ -205,6 +207,7 @@ pub(super) fn arrange(
                 .into_iter()
                 .map(|line| line.inflate(f64::from(grown), f64::from(grown)))
                 .collect(),
+            line_ranges,
             hyphens: hyphens.iter().map(utf16).collect(),
             overflowed: placed.overflowed,
             baseline: baseline.unwrap_or_default(),

@@ -1,109 +1,17 @@
-//! The tagged blocks that keep shapes and text editable in Photoshop: vector
-//! masks, a shape's fill and stroke, type layers, and the stroke effect.
+//! The tagged blocks that keep text editable in Photoshop: type layers (`TySh`
+//! with `EngineData`) and the stroke effect (`lfx2`).
 //! Layouts follow Adobe's "Photoshop File Formats Specification" and, where
 //! it is silent, ag-psd (`src/additionalInfo.ts`, `src/descriptor.ts`).
 
 use koharu_renderer::ResolvedText;
-use koharu_scene::{
-    Align, Color, Direction, FillRule, Frame as TextFrame, Shape as SceneShape, Text,
-};
-use kurbo::{Affine, BezPath, PathEl, Point};
+use koharu_scene::{Align, Color, Direction, Frame as TextFrame, Text};
+use kurbo::{Affine, Point, Rect};
 use photocraft_psd::{
     TaggedBlock, VersionedDescriptor,
     descriptor::{Descriptor, Id, UnicodeString, Value},
-    path::{PathData, PsdKnot, PsdSubpath, VectorMaskBlock},
 };
 
-use crate::{
-    Result,
-    engine_data::{self, Run, Shape},
-    parse,
-};
-
-/// A `vmsk` block showing what `path` fills by `fill_rule`. Its first subpath
-/// adds, psd-tools' operation 1, and the rest join it, as ag-psd's
-/// `writeVectorMask` writes them; bytes 4–5 of each length record hold the
-/// subpath's fill rule, 1 for even-odd and 2 for non-zero.
-pub(crate) fn vector_mask(path: &BezPath, fill_rule: FillRule, size: (u32, u32)) -> TaggedBlock {
-    let mut subpaths = knots(path, size);
-    if let Some(first) = subpaths.first_mut() {
-        first.operation = 1;
-    }
-    let rule: u16 = match fill_rule {
-        FillRule::EvenOdd => 1,
-        FillRule::NonZero => 2,
-    };
-    let mut path = PathData::from_subpaths(&subpaths, false);
-    for record in path.records.iter_mut().filter(|record| record.is_length()) {
-        record.data[4..6].copy_from_slice(&rule.to_be_bytes());
-    }
-    let mask = VectorMaskBlock {
-        version: 3,
-        flags: 0,
-        path,
-    };
-    block(*b"vmsk", mask.to_bytes())
-}
-
-/// `path`'s subpaths as Bézier knots in fractions of the page. Lines and
-/// quadratic curves become cubic segments, and a closed subpath that ends on
-/// its start point closes onto its first knot.
-fn knots(path: &BezPath, (width, height): (u32, u32)) -> Vec<PsdSubpath> {
-    let fraction = |point: Point| (point.x / f64::from(width), point.y / f64::from(height));
-    let mut subpaths = Vec::new();
-    let mut points: Vec<[Point; 3]> = Vec::new();
-    let mut finish = |points: &mut Vec<[Point; 3]>, closed: bool| {
-        if closed
-            && points.len() > 1
-            && let Some([pre, anchor, _]) = points.last().copied()
-            && anchor.distance(points[0][1]) < 1e-6
-        {
-            points[0][0] = pre;
-            points.pop();
-        }
-        if !points.is_empty() {
-            subpaths.push(PsdSubpath {
-                closed,
-                operation: -1,
-                knots: points
-                    .drain(..)
-                    .map(|[pre, anchor, post]| PsdKnot {
-                        linked: false,
-                        pre: fraction(pre),
-                        anchor: fraction(anchor),
-                        post: fraction(post),
-                    })
-                    .collect(),
-            });
-        }
-    };
-    for element in path.elements() {
-        let last = points.last().map(|[_, anchor, _]| *anchor);
-        match *element {
-            PathEl::MoveTo(point) => {
-                finish(&mut points, false);
-                points.push([point; 3]);
-            }
-            PathEl::LineTo(point) => points.push([point; 3]),
-            PathEl::QuadTo(control, point) => {
-                let start = last.unwrap_or(point);
-                if let Some(knot) = points.last_mut() {
-                    knot[2] = start + (control - start) * (2.0 / 3.0);
-                }
-                points.push([point + (control - point) * (2.0 / 3.0), point, point]);
-            }
-            PathEl::CurveTo(first, second, point) => {
-                if let Some(knot) = points.last_mut() {
-                    knot[2] = first;
-                }
-                points.push([second, point, point]);
-            }
-            PathEl::ClosePath => finish(&mut points, true),
-        }
-    }
-    finish(&mut points, false);
-    subpaths
-}
+use crate::engine_data::{self, Run, Shape};
 
 /// A block whose length counts its padding: the spec rounds a block's length
 /// up to an even byte count, and readers such as psd-tools skip exactly that
@@ -146,67 +54,56 @@ fn rgb(color: Color) -> Value {
     )
 }
 
-/// A shape layer's blocks: its path as the vector mask, its fill as a solid
-/// colour fill (`SoCo`), and its stroke as vector stroke data (`vstk`). With a
-/// stroke, the fill moves to `vscg`, which names its kind first, as ag-psd
-/// writes it; a stroke without a fill turns the fill off. A shape with
-/// neither draws nothing and gets no blocks.
-pub(crate) fn shape(layer: &SceneShape, size: (u32, u32)) -> Result<Vec<TaggedBlock>> {
-    if layer.fill.is_none() && layer.stroke.is_none() {
-        return Ok(Vec::new());
-    }
-    let mut blocks = vec![vector_mask(&parse(&layer.path)?, layer.fill_rule, size)];
-    let content = |color: Color| Descriptor::new("null").with("Clr ", rgb(color));
-    let Some(stroke) = &layer.stroke else {
-        blocks.extend(
-            layer
-                .fill
-                .map(|fill| block(*b"SoCo", versioned(content(Color::from(fill))))),
-        );
-        return Ok(blocks);
-    };
-    let mut vscg = b"SoCo".to_vec();
-    vscg.extend(versioned(content(Color::from(
-        layer.fill.unwrap_or(stroke.color),
-    ))));
-    let style = Descriptor::new("strokeStyle")
-        .with("strokeStyleVersion", Value::Integer(2))
-        .with("strokeEnabled", Value::Boolean(true))
-        .with("fillEnabled", Value::Boolean(layer.fill.is_some()))
-        .with("strokeStyleLineWidth", unit(b"#Pxl", stroke.width))
-        .with("strokeStyleLineDashOffset", unit(b"#Pxl", 0.0))
-        // kurbo's default miter limit, which the renderer strokes with.
-        .with("strokeStyleMiterLimit", Value::Double(4.0))
-        .with(
-            "strokeStyleLineCapType",
-            enumerated("strokeStyleLineCapType", "strokeStyleButtCap"),
-        )
-        .with(
-            "strokeStyleLineJoinType",
-            enumerated("strokeStyleLineJoinType", "strokeStyleMiterJoin"),
-        )
-        .with(
-            "strokeStyleLineAlignment",
-            enumerated("strokeStyleLineAlignment", "strokeStyleAlignCenter"),
-        )
-        .with("strokeStyleScaleLock", Value::Boolean(false))
-        .with("strokeStyleStrokeAdjust", Value::Boolean(false))
-        .with("strokeStyleLineDashSet", Value::List(Vec::new()))
-        .with("strokeStyleBlendMode", enumerated("BlnM", "Nrml"))
-        .with("strokeStyleOpacity", opacity(Color::from(stroke.color)))
-        .with(
-            "strokeStyleContent",
-            Value::Descriptor(
-                Descriptor::new("solidColorLayer").with("Clr ", rgb(Color::from(stroke.color))),
-            ),
-        )
-        .with("strokeStyleResolution", Value::Double(72.0));
-    blocks.extend([block(*b"vscg", vscg), block(*b"vstk", versioned(style))]);
-    Ok(blocks)
-}
-
 const CR: u16 = b'\r' as u16;
-const LF: u16 = b'\n' as u16;
+
+/// Computes the Photoshop `BoxBounds` rectangle directly from Koharu's rendered
+/// `text.lines` bounding box (preserving vertical centering inside bubbles and
+/// boxes) and adds generous inline slack plus bottom slack so CoolType never
+/// wraps a line early or clips the last line on "Update".
+fn box_frame(text: &ResolvedText, vertical: bool) -> Rect {
+    let mut base = text
+        .lines
+        .iter()
+        .copied()
+        .reduce(|a, b| a.union(b))
+        .unwrap_or(text.frame);
+
+    let max_size = text
+        .runs
+        .iter()
+        .map(|run| f64::from(run.size))
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let pad_inline = (max_size * 2.0).max(24.0);
+    let pad_block = (max_size * f64::from(text.line_height) * 0.5).max(8.0);
+
+    if vertical {
+        base.x0 -= pad_block;
+        match text.align {
+            Align::Center => {
+                base.y0 -= pad_inline;
+                base.y1 += pad_inline;
+            }
+            Align::Start | Align::Justify => base.y1 += pad_inline * 2.0,
+            Align::End => base.y0 -= pad_inline * 2.0,
+        }
+    } else {
+        base.y1 += pad_block;
+        match (text.align, text.rtl) {
+            (Align::Center, _) => {
+                base.x0 -= pad_inline;
+                base.x1 += pad_inline;
+            }
+            (Align::Start | Align::Justify, false) | (Align::End, true) => {
+                base.x1 += pad_inline * 2.0;
+            }
+            (Align::End, false) | (Align::Start | Align::Justify, true) => {
+                base.x0 -= pad_inline * 2.0;
+            }
+        }
+    }
+    base
+}
 
 /// A text's blocks as the renderer laid it out, which drew at least one
 /// run: a type layer (`TySh`) holding its transform, a text descriptor with
@@ -218,12 +115,12 @@ const LF: u16 = b'\n' as u16;
 /// known, stay in the pixels only.
 pub(crate) fn type_layer(layer: &Text, text: &ResolvedText, index: i32) -> Vec<TaggedBlock> {
     let vertical = layer.direction == Direction::Vertical;
-    let frame = text.frame;
     // Point type hangs from where its first line stands, by its alignment;
-    // paragraph type fills a box from its corner, and a path frame is written
-    // as paragraph type in the path's bounds.
-    let (shape, anchor) = match layer.frame {
+    // paragraph and path frames write a box positioned at the laid-out text
+    // with safe margins so CoolType keeps placement and line breaks on Update.
+    let (frame, shape, anchor) = match layer.frame {
         TextFrame::Point => {
+            let frame = text.frame;
             // A right-to-left paragraph's lines start on the right.
             let along = |start: f64, end: f64| match text.align {
                 Align::Start | Align::Justify => start,
@@ -238,57 +135,91 @@ pub(crate) fn type_layer(layer: &Text, text: &ResolvedText, index: i32) -> Vec<T
             } else {
                 Point::new(along(frame.x0, frame.x1), baseline)
             };
-            (Shape::Point, anchor.to_vec2())
+            (frame, Shape::Point, anchor.to_vec2())
         }
-        TextFrame::Box { .. } | TextFrame::Path { .. } => (
-            Shape::Box(frame.width(), frame.height()),
-            frame.origin().to_vec2(),
-        ),
+        TextFrame::Box { .. } | TextFrame::Path { .. } => {
+            let frame = box_frame(text, vertical);
+            (
+                frame,
+                Shape::Box(frame.width(), frame.height()),
+                frame.origin().to_vec2(),
+            )
+        }
     };
 
-    // Photoshop ends every paragraph with \r. A \r\n pair, one break to the
-    // renderer, becomes one \r, which moves the offsets after it back by one.
+    // Emit Koharu's laid-out lines with explicit \r paragraph breaks (and any
+    // added hyphens) while keeping StyleRun UTF-16 lengths aligned with /Text.
     let source = layer.content.text();
     let units: Vec<u16> = source.encode_utf16().collect();
-    let pairs: Vec<usize> = (1..units.len())
-        .filter(|&at| units[at - 1] == CR && units[at] == LF)
-        .collect();
-    let offset = |at: usize| at - pairs.partition_point(|&pair| pair < at);
-    let paragraphs = format!("{}\r", source.replace("\r\n", "\r").replace('\n', "\r"));
-    let length = offset(units.len()) + 1;
-
     let mut drawn: Vec<_> = text.runs.iter().collect();
     drawn.sort_by_key(|run| run.range.start);
+    let style_at = |u: usize| {
+        drawn
+            .partition_point(|run| run.range.start <= u)
+            .saturating_sub(1)
+    };
+    let mut paragraphs = String::new();
+    let mut run_spans: Vec<(usize, usize)> = Vec::new();
+    let mut push_utf16 = |drawn_idx: usize, slice: &[u16]| {
+        if slice.is_empty() {
+            return;
+        }
+        paragraphs.push_str(&String::from_utf16_lossy(slice));
+        match run_spans.last_mut() {
+            Some((last_idx, last_len)) if *last_idx == drawn_idx => *last_len += slice.len(),
+            _ => run_spans.push((drawn_idx, slice.len())),
+        }
+    };
+    let fallback_range = [0..units.len()];
+    let line_ranges = if text.line_ranges.is_empty() {
+        &fallback_range[..]
+    } else {
+        &text.line_ranges[..]
+    };
+    for range in line_ranges {
+        let start = range.start.min(units.len());
+        let end = range.end.min(units.len()).max(start);
+        let mut at = start;
+        while at < end {
+            let idx = style_at(at);
+            let next = drawn
+                .get(idx + 1)
+                .map_or(end, |run| run.range.start.min(end))
+                .max(at + 1)
+                .min(end);
+            push_utf16(idx, &units[at..next]);
+            at = next;
+        }
+        let tail = style_at(end.saturating_sub(1).max(start));
+        if end > start && text.hyphens.contains(&end) {
+            push_utf16(tail, &[b'-' as u16]);
+        }
+        push_utf16(tail, &[CR]);
+    }
+
     let mut fonts = vec!["AdobeInvisFont".to_owned()];
     let mut runs = Vec::new();
-    for (index, run) in drawn.iter().enumerate() {
-        // Each run reaches the next one's start, so white space the renderer
-        // didn't draw keeps the style before it, and the last run reaches the
-        // final paragraph mark.
-        let start = if index == 0 {
+    for (drawn_idx, length) in run_spans {
+        let run = drawn[drawn_idx];
+        let font = if run.post_script_name.is_empty() {
             0
         } else {
-            offset(run.range.start)
+            fonts
+                .iter()
+                .position(|name| *name == run.post_script_name)
+                .unwrap_or_else(|| {
+                    fonts.push(run.post_script_name.clone());
+                    fonts.len() - 1
+                })
         };
-        let end = drawn
-            .get(index + 1)
-            .map_or(length, |next| offset(next.range.start));
-        if end == start {
-            continue;
-        }
-        let font = fonts
-            .iter()
-            .position(|name| *name == run.post_script_name)
-            .unwrap_or_else(|| {
-                fonts.push(run.post_script_name.clone());
-                fonts.len() - 1
-            });
+        let size = f64::from(run.size);
         runs.push(Run {
-            length: end - start,
+            length,
             font,
             faux_bold: run.faux_bold,
             faux_italic: run.faux_italic,
-            size: f64::from(run.size),
+            size,
+            leading: size * f64::from(text.line_height),
             fill: run.fill.components,
         });
     }
