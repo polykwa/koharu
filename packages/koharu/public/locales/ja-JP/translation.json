@@ -219,6 +219,7 @@
     "borderWidth": "縁取り幅",
     "chooseBorderWidth": "縁取り幅を選択",
     "chooseFontSize": "フォントサイズを選択",
+    "chooseLineHeight": "行間を選択",
     "emphasis": "傍点",
     "emphasisMarks": {
       "circle": "黒丸",
@@ -244,6 +245,7 @@
     },
     "fontWeight": "フォントの太さ",
     "horizontal": "横書き",
+    "lineHeight": "行間",
     "opacity": "不透明度",
     "orientation": "文字の向き",
     "orientations": {
