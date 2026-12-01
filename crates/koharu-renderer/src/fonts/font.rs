@@ -149,7 +149,8 @@ impl Font {
         // skrifa scales them.
         let metrics = face.metrics(Size::unscaled(), &location);
         ensure!(metrics.units_per_em > 0, "the font has no units per em");
-        let post_script_name = post_script_name(&face).unwrap_or_else(|| family_name.clone());
+        let post_script_name = instance_post_script_name(&face, location.coords())
+            .unwrap_or_else(|| family_name.clone());
         let em_centre = face
             .os2()
             .ok()
@@ -385,10 +386,34 @@ fn visible(character: char) -> bool {
         && !CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
 }
 
-/// The PostScript name of the face `file` holds, when it has one.
-pub(super) fn post_script_name(file: &skrifa::FontRef<'_>) -> Option<String> {
-    file.localized_strings(StringId::POSTSCRIPT_NAME)
+fn localized_string(file: &skrifa::FontRef<'_>, id: StringId) -> Option<String> {
+    file.localized_strings(id)
         .english_or_first()
         .map(|name| name.to_string())
         .filter(|name| !name.is_empty())
+}
+
+/// The PostScript name of the face `file` holds (OpenType name ID 6), when it
+/// has one.
+pub(super) fn post_script_name(file: &skrifa::FontRef<'_>) -> Option<String> {
+    localized_string(file, StringId::POSTSCRIPT_NAME)
+}
+
+/// The exact OpenType PostScript name for `file` at `coords`: the matching
+/// `fvar` named instance's PostScript name when present, else name ID 6.
+fn instance_post_script_name(
+    file: &skrifa::FontRef<'_>,
+    coords: &[NormalizedCoord],
+) -> Option<String> {
+    if !coords.is_empty() {
+        for instance in file.named_instances().iter() {
+            if instance.location().coords() == coords
+                && let Some(id) = instance.postscript_name_id()
+                && let Some(name) = localized_string(file, id)
+            {
+                return Some(name);
+            }
+        }
+    }
+    post_script_name(file)
 }

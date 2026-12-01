@@ -63,6 +63,8 @@ pub struct ResolvedText {
     /// Each line's box, in its own coordinates: as long as its characters
     /// along it and a line's pitch across it, grown by its strokes.
     pub lines: Vec<Rect>,
+    /// Each line's visible characters in the text, as UTF-16 code-unit ranges.
+    pub line_ranges: Vec<Range<usize>>,
     /// UTF-16 offsets where a line ends with an added hyphen.
     pub hyphens: Vec<usize>,
     pub overflowed: bool,
