@@ -12,14 +12,15 @@ pub(crate) enum Shape {
 }
 
 /// A style run: its length in UTF-16 units, its index in the font set, the
-/// bold and italic faked for its face, its size, and its fill as straight RGBA
-/// from 0 to 1.
+/// bold and italic faked for its face, its size, explicit leading, and its fill
+/// as straight RGBA from 0 to 1.
 pub(crate) struct Run {
     pub length: usize,
     pub font: usize,
     pub faux_bold: bool,
     pub faux_italic: bool,
     pub size: f64,
+    pub leading: f64,
     pub fill: [f32; 4],
 }
 
@@ -84,7 +85,13 @@ pub(crate) fn encode(spec: &Type) -> Vec<u8> {
             ),
         ])
     };
+    let total_utf16 = utf16(spec.text);
     let paragraphs: Vec<i32> = spec.text.split_inclusive('\r').map(utf16).collect();
+    debug_assert_eq!(paragraphs.iter().sum::<i32>(), total_utf16);
+    debug_assert_eq!(
+        spec.runs.iter().map(|run| run.length as i32).sum::<i32>(),
+        total_utf16
+    );
     let (shape, cookie) = match spec.shape {
         Shape::Point => (0, ("PointBase", floats(&[0.0, 0.0]))),
         Shape::Box(width, height) => (1, ("BoxBounds", floats(&[0.0, 0.0, width, height]))),
@@ -210,8 +217,8 @@ pub(crate) fn encode(spec: &Type) -> Vec<u8> {
                 ),
             ]),
         ),
-        ("ResourceDict", resources(spec.fonts)),
-        ("DocumentResources", resources(spec.fonts)),
+        ("ResourceDict", resources(spec)),
+        ("DocumentResources", resources(spec)),
     ]);
     let mut out = Vec::new();
     write(&mut out, &root, 0, false);
@@ -223,24 +230,27 @@ fn utf16(text: &str) -> i32 {
     text.encode_utf16().count() as i32
 }
 
-fn paragraph(spec: &Type) -> Value {
+fn justification(spec: &Type) -> i32 {
     // Photoshop's justification: 0 left, 1 right, 2 centre, and 3 and 4
     // justify with the last line left or right.
-    let justification = match (spec.align, spec.rtl) {
+    match (spec.align, spec.rtl) {
         (Align::Start, false) | (Align::End, true) => 0,
         (Align::End, false) | (Align::Start, true) => 1,
         (Align::Center, _) => 2,
         (Align::Justify, false) => 3,
         (Align::Justify, true) => 4,
-    };
+    }
+}
+
+fn paragraph(spec: &Type) -> Value {
     Dict(vec![
-        ("Justification", Int(justification)),
+        ("Justification", Int(justification(spec))),
         ("FirstLineIndent", Float(0.0)),
         ("StartIndent", Float(0.0)),
         ("EndIndent", Float(0.0)),
         ("SpaceBefore", Float(0.0)),
         ("SpaceAfter", Float(0.0)),
-        ("AutoHyphenate", Bool(true)),
+        ("AutoHyphenate", Bool(false)),
         ("HyphenatedWordSize", Int(6)),
         ("PreHyphen", Int(2)),
         ("PostHyphen", Int(2)),
@@ -264,14 +274,19 @@ fn style(run: &Run) -> Value {
         ("FontSize", Float(run.size)),
         ("FauxBold", Bool(run.faux_bold)),
         ("FauxItalic", Bool(run.faux_italic)),
-        ("AutoLeading", Bool(true)),
+        ("AutoLeading", Bool(false)),
+        ("Leading", Float(run.leading)),
+        ("HorizontalScale", Float(1.0)),
+        ("VerticalScale", Float(1.0)),
+        ("Tracking", Int(0)),
+        ("BaselineShift", Float(0.0)),
         ("AutoKerning", Bool(true)),
         ("Kerning", Int(0)),
         ("FillColor", color(run.fill)),
     ])
 }
 
-fn resources(fonts: &[String]) -> Value {
+fn resources(spec: &Type) -> Value {
     let font = |name: &str| {
         Dict(vec![
             ("Name", string(name)),
@@ -280,6 +295,15 @@ fn resources(fonts: &[String]) -> Value {
             ("Synthetic", Int(0)),
         ])
     };
+    let (default_font, default_size, default_leading, default_fill) = spec.runs.first().map_or(
+        (
+            i32::from(spec.fonts.len() > 1),
+            12.0,
+            12.0 * spec.leading,
+            [0.0, 0.0, 0.0, 1.0],
+        ),
+        |run| (run.font as i32, run.size, run.leading, run.fill),
+    );
     Dict(vec![
         (
             "KinsokuSet",
@@ -310,7 +334,10 @@ fn resources(fonts: &[String]) -> Value {
                 ("DefaultStyleSheet", Int(0)),
                 (
                     "Properties",
-                    Dict(vec![("Justification", Int(0)), ("AutoLeading", Float(1.2))]),
+                    Dict(vec![
+                        ("Justification", Int(justification(spec))),
+                        ("AutoLeading", Float(spec.leading)),
+                    ]),
                 ),
             ])]),
         ),
@@ -321,17 +348,24 @@ fn resources(fonts: &[String]) -> Value {
                 (
                     "StyleSheetData",
                     Dict(vec![
-                        ("Font", Int(i32::from(fonts.len() > 1))),
-                        ("FontSize", Float(12.0)),
-                        ("AutoLeading", Bool(true)),
-                        ("FillColor", color([0.0, 0.0, 0.0, 1.0])),
+                        ("Font", Int(default_font)),
+                        ("FontSize", Float(default_size)),
+                        ("AutoLeading", Bool(false)),
+                        ("Leading", Float(default_leading)),
+                        ("HorizontalScale", Float(1.0)),
+                        ("VerticalScale", Float(1.0)),
+                        ("Tracking", Int(0)),
+                        ("BaselineShift", Float(0.0)),
+                        ("AutoKerning", Bool(true)),
+                        ("Kerning", Int(0)),
+                        ("FillColor", color(default_fill)),
                     ]),
                 ),
             ])]),
         ),
         (
             "FontSet",
-            Array(fonts.iter().map(|name| font(name)).collect()),
+            Array(spec.fonts.iter().map(|name| font(name)).collect()),
         ),
         ("SuperscriptSize", Float(0.583)),
         ("SuperscriptPosition", Float(0.333)),
