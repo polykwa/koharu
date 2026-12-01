@@ -219,6 +219,7 @@
     "borderWidth": "Épaisseur du contour",
     "chooseBorderWidth": "Choisir l’épaisseur du contour",
     "chooseFontSize": "Choisir la taille de police",
+    "chooseLineHeight": "Choisir l’interligne",
     "emphasis": "Marques d'emphase",
     "emphasisMarks": {
       "circle": "Cercle",
@@ -244,6 +245,7 @@
     },
     "fontWeight": "Graisse",
     "horizontal": "Horizontal",
+    "lineHeight": "Interligne",
     "opacity": "Opacité",
     "orientation": "Orientation des caractères",
     "orientations": {
