@@ -216,6 +216,7 @@
     "borderWidth": "Kenarlık genişliği",
     "chooseBorderWidth": "Kenarlık genişliğini seç",
     "chooseFontSize": "Yazı tipi boyutunu seç",
+    "chooseLineHeight": "Satır yüksekliğini seç",
     "emphasis": "Vurgu işaretleri",
     "emphasisMarks": {
       "circle": "Daire",
@@ -241,6 +242,7 @@
     },
     "fontWeight": "Yazı tipi kalınlığı",
     "horizontal": "Yatay",
+    "lineHeight": "Satır yüksekliği",
     "opacity": "Opaklık",
     "orientation": "Karakter yönü",
     "orientations": {

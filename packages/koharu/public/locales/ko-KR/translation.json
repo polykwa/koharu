@@ -216,6 +216,7 @@
     "borderWidth": "테두리 너비",
     "chooseBorderWidth": "테두리 너비 선택",
     "chooseFontSize": "글꼴 크기 선택",
+    "chooseLineHeight": "줄간격 선택",
     "emphasis": "강조점",
     "emphasisMarks": {
       "circle": "원",
@@ -241,6 +242,7 @@
     },
     "fontWeight": "글꼴 굵기",
     "horizontal": "가로쓰기",
+    "lineHeight": "줄간격",
     "opacity": "불투명도",
     "orientation": "글자 방향",
     "orientations": {

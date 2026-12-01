@@ -216,6 +216,7 @@
     "borderWidth": "描邊寬度",
     "chooseBorderWidth": "選擇描邊寬度",
     "chooseFontSize": "選擇字型大小",
+    "chooseLineHeight": "選擇行高",
     "emphasis": "著重號",
     "emphasisMarks": {
       "circle": "實心圓",
@@ -241,6 +242,7 @@
     },
     "fontWeight": "字型粗細",
     "horizontal": "橫排",
+    "lineHeight": "行高",
     "opacity": "不透明度",
     "orientation": "字元方向",
     "orientations": {

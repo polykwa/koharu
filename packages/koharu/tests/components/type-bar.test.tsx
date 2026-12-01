@@ -126,3 +126,70 @@ describe('restyling a text', () => {
     })
   })
 })
+
+describe('type bar line height', () => {
+  it('updates line_height from presets and resets to null for Auto', async () => {
+    const layers: Layer[] = [
+      {
+        ...base,
+        id: 'balloon',
+        name: 'balloon',
+        kind: 'block',
+        source: { content },
+        translation: { content, frame: { path: { path: 'M0 0H80V40H0Z', fit: 'best' } } },
+      },
+      {
+        ...base,
+        id: 'caption',
+        name: 'caption',
+        kind: 'text',
+        content,
+        style: { line_height: 1.4 },
+        frame: 'point',
+      },
+    ]
+    queryClient.setQueryData(pageKey, { id: 'p', size: bounds, background: null, layers })
+    queryClient.setQueryData(preferencesKey, { renderer: {} })
+    queryClient.setQueryData(fontsKey, [])
+    useKoharuStore.setState({ selectedLayers: ['balloon', 'caption'], selectionBounds: bounds })
+    const edit = vi.spyOn(commands, 'edit').mockResolvedValue({
+      revision: '2',
+      created: [],
+      layers: [],
+      pages: { added: [], removed: [], changed: [], reordered: false },
+      history: { current: 1, steps: [] },
+    } satisfies Change)
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TypeBar />
+      </QueryClientProvider>,
+    )
+
+    expect((screen.getByTestId('type-leading') as HTMLInputElement).value).toBe('')
+    fireEvent.click(screen.getByLabelText('Choose line height'))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: '1.5' }))
+    await waitFor(() =>
+      expect(edit.mock.lastCall?.[0].ops).toEqual([
+        {
+          op: 'update_layer',
+          layer: 'balloon',
+          patch: { translation: { style: { line_height: 1.5 } } },
+        },
+        { op: 'update_layer', layer: 'caption', patch: { style: { line_height: 1.5 } } },
+      ]),
+    )
+
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Auto' }))
+    await waitFor(() =>
+      expect(edit.mock.lastCall?.[0].ops).toEqual([
+        {
+          op: 'update_layer',
+          layer: 'balloon',
+          patch: { translation: { style: { line_height: null } } },
+        },
+        { op: 'update_layer', layer: 'caption', patch: { style: { line_height: null } } },
+      ]),
+    )
+  })
+})

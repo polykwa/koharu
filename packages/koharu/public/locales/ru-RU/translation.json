@@ -216,6 +216,7 @@
     "borderWidth": "Ширина обводки",
     "chooseBorderWidth": "Выбрать ширину обводки",
     "chooseFontSize": "Выбрать размер шрифта",
+    "chooseLineHeight": "Выбрать межстрочный интервал",
     "emphasis": "Знаки выделения",
     "emphasisMarks": {
       "circle": "Круг",
@@ -241,6 +242,7 @@
     },
     "fontWeight": "Насыщенность шрифта",
     "horizontal": "Горизонтально",
+    "lineHeight": "Межстрочный интервал",
     "opacity": "Непрозрачность",
     "orientation": "Ориентация символов",
     "orientations": {
