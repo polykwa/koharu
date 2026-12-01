@@ -221,6 +221,7 @@
     "borderWidth": "عرض الحدود",
     "chooseBorderWidth": "اختر عرض الحدود",
     "chooseFontSize": "اختر حجم الخط",
+    "chooseLineHeight": "اختر ارتفاع السطر",
     "emphasis": "علامات التوكيد",
     "emphasisMarks": {
       "circle": "دائرة",
@@ -246,6 +247,7 @@
     },
     "fontWeight": "وزن الخط",
     "horizontal": "أفقي",
+    "lineHeight": "ارتفاع السطر",
     "opacity": "العتامة",
     "orientation": "اتجاه الأحرف",
     "orientations": {

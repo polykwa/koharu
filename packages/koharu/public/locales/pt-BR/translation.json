@@ -221,6 +221,7 @@
     "borderWidth": "Largura do contorno",
     "chooseBorderWidth": "Escolher largura do contorno",
     "chooseFontSize": "Escolher tamanho da fonte",
+    "chooseLineHeight": "Escolher altura da linha",
     "emphasis": "Marcas de ênfase",
     "emphasisMarks": {
       "circle": "Círculo",
@@ -246,6 +247,7 @@
     },
     "fontWeight": "Peso da fonte",
     "horizontal": "Horizontal",
+    "lineHeight": "Altura da linha",
     "opacity": "Opacidade",
     "orientation": "Orientação dos caracteres",
     "orientations": {

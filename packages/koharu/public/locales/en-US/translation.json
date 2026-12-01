@@ -221,6 +221,7 @@
     "borderWidth": "Border width",
     "chooseBorderWidth": "Choose border width",
     "chooseFontSize": "Choose font size",
+    "chooseLineHeight": "Choose line height",
     "emphasis": "Emphasis marks",
     "emphasisMarks": {
       "circle": "Circle",
@@ -246,6 +247,7 @@
     },
     "fontWeight": "Font weight",
     "horizontal": "Horizontal",
+    "lineHeight": "Line height",
     "opacity": "Opacity",
     "orientation": "Character orientation",
     "orientations": {

@@ -204,6 +204,15 @@ export function TypeBar() {
   const strokeEnabled = stroke !== null && stroke[3] > 0 && strokeWidth > 0
   const direction: Direction = lettering?.direction ?? 'horizontal'
   const align: Align = style.align ?? (direction === 'vertical' ? 'start' : 'center')
+  const selectedLineHeights = new Set(
+    targets.map((layer) => letteringOf(layer)?.style?.line_height ?? 1.2),
+  )
+  const mixedLineHeight = drafted?.line_height === undefined && selectedLineHeights.size > 1
+  const defaultLineHeight =
+    drafted?.line_height === undefined
+      ? targets.every((layer) => letteringOf(layer)?.style?.line_height == null)
+      : drafted.line_height == null
+  const lineHeight = mixedLineHeight ? null : (style.line_height ?? 1.2)
 
   // The bar sits by the selection as the canvas lays it out, a point text's lines and the text
   // being typed included.
@@ -383,6 +392,33 @@ export function TypeBar() {
               // a frame that shrinks or grows its text stops fitting it; a growing box keeps the size.
               if (fitted) send(setFit, targets, 'none')
             }}
+          />
+        </div>
+        <div className='w-14 shrink-0'>
+          {/* A minimum of 0.1 keeps line pitch positive so koharu-renderer never collapses lines,
+            and 256 sets the upper bound for manual leading entries. */}
+          <PresetField
+            name='line-height'
+            testId='type-leading'
+            value={lineHeight}
+            min={0.1}
+            max={256}
+            step={0.05}
+            smallStep={0.01}
+            largeStep={0.25}
+            format={{ maximumFractionDigits: 6 }}
+            presets={lineHeightPresets}
+            disabled={!paragraph}
+            label={t('inspector.lineHeight')}
+            menuLabel={t('inspector.chooseLineHeight')}
+            auto={{
+              label: t('inspector.auto'),
+              active: defaultLineHeight && !mixedLineHeight,
+              hideValue: false,
+              available: paragraph,
+              onPick: () => apply({ line_height: null }),
+            }}
+            onChange={(next) => apply({ line_height: Number(next.toPrecision(12)) })}
           />
         </div>
       </div>
@@ -776,6 +812,8 @@ function sameFont(left: string, right: string): boolean {
 
 /** The font sizes the size field lists, as Photoshop's options bar does. */
 const fontSizes = [8, 9, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72, 96]
+/** The line-height ratios the leading field lists as shortcuts. */
+const lineHeightPresets = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2, 2.5, 3]
 /** The border widths the width field lists. */
 const borderWidths = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32]
 /** A bar's menu item that picks a value: the chosen one shows as a select's chosen item does, its
@@ -790,17 +828,22 @@ const gutter =
  * taller than 20rem, which caps the scroll area itself, as the menu's box would only clip it. */
 const list = `min-w-fit [&_[data-slot=scroll-area-viewport]]:max-h-[min(20rem,var(--available-height))] ${gutter}`
 
-/** A number typed in, in half steps, or picked from `presets` behind the arrow beside it, as
- * Photoshop's options bar sets a font size. A typed number applies on Enter or on leaving the
- * field, and one outside `min` to `max` goes back. `auto` is a choice above the presets that the
- * field shows by its label. `className` restyles its field, as a member of a joined cell draws no
- * outline of its own. */
+/** A number typed in, stepped by keyboard arrows, or picked from `presets` behind the arrow beside
+ * it, as Photoshop's options bar sets a font size. A typed number applies on Enter or on leaving the
+ * field, and an invalid, non-finite, out-of-range, or Escape-cancelled edit goes back to the
+ * previous value. `auto` is a choice above the presets that the field shows by its label.
+ * `className` restyles its field, as a member of a joined cell draws no outline of its own. */
 function PresetField({
   name,
   value,
   min,
   max,
+  step = 0.5,
+  smallStep,
+  largeStep,
+  format,
   presets,
+  disabled,
   label,
   menuLabel,
   auto,
@@ -812,19 +855,32 @@ function PresetField({
   /** `null` when the selection doesn't share one. */
   value: number | null
   min: number
-  max: number
+  max?: number
+  step?: number
+  smallStep?: number
+  largeStep?: number
+  format?: Intl.NumberFormatOptions
   presets: number[]
+  disabled?: boolean
   label: string
   menuLabel: string
-  auto?: { label: string; active: boolean; available: boolean; onPick: () => void }
+  auto?: {
+    label: string
+    active: boolean
+    hideValue?: boolean
+    available: boolean
+    onPick: () => void
+  }
   testId?: string
   className?: string
   onChange: (value: number) => void
 }) {
   const id = useId()
   const field = useRef<HTMLDivElement>(null)
-  const shown = auto?.active ? null : value
+  const cancellingRef = useRef(false)
+  const shown = auto?.active && auto.hideValue !== false ? null : value
   const [draft, setDraft] = useState<number | null>(shown)
+  const [, setRevision] = useState(0)
 
   useEffect(() => {
     setDraft(shown)
@@ -832,7 +888,7 @@ function PresetField({
 
   const pick = (choice: string) => {
     if (choice === 'auto') {
-      setDraft(null)
+      if (auto?.hideValue !== false) setDraft(null)
       auto?.onPick()
       return
     }
@@ -842,8 +898,23 @@ function PresetField({
   }
 
   const commit = (next: number | null) => {
-    if (next !== null && next >= min && next <= max) onChange(next)
-    else setDraft(shown)
+    if (cancellingRef.current) {
+      cancellingRef.current = false
+      setDraft(shown)
+      setRevision((revision) => revision + 1)
+      return
+    }
+    if (
+      next !== null &&
+      Number.isFinite(next) &&
+      next >= min &&
+      (max === undefined || next <= max)
+    ) {
+      onChange(next)
+    } else {
+      setDraft(shown)
+      setRevision((revision) => revision + 1)
+    }
   }
 
   return (
@@ -854,7 +925,12 @@ function PresetField({
       value={draft}
       min={min}
       max={max}
-      step={0.5}
+      allowOutOfRange
+      step={step}
+      smallStep={smallStep}
+      largeStep={largeStep}
+      format={format}
+      disabled={disabled}
       onValueChange={setDraft}
       onValueCommitted={commit}
     >
@@ -863,13 +939,30 @@ function PresetField({
           <NumberFieldInput
             data-testid={testId}
             aria-label={label}
-            placeholder={auto?.active ? auto.label : undefined}
+            placeholder={auto?.active && auto.hideValue !== false ? auto.label : undefined}
             className='px-1 text-left text-ellipsis'
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                cancellingRef.current = true
+                setDraft(shown)
+                setRevision((revision) => revision + 1)
+                event.currentTarget.blur()
+              }
+            }}
+            onBlur={() => {
+              queueMicrotask(() => {
+                cancellingRef.current = false
+                setRevision((revision) => revision + 1)
+              })
+            }}
           />
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label={menuLabel}
-              className='grid h-full w-4 shrink-0 place-items-center border-l border-input text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground'
+              disabled={disabled}
+              className='grid h-full w-4 shrink-0 place-items-center border-l border-input text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-40'
             >
               <ChevronDown className='size-3' />
             </DropdownMenuTrigger>
@@ -877,7 +970,7 @@ function PresetField({
               label that needs it. */}
             <DropdownMenuContent anchor={field} align='start' className={list}>
               <DropdownMenuRadioGroup
-                value={auto?.active ? 'auto' : String(value)}
+                value={auto?.active ? 'auto' : value === null ? '' : String(value)}
                 onValueChange={pick}
               >
                 {auto?.available && (

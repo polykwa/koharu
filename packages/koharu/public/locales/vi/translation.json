@@ -221,6 +221,7 @@
     "borderWidth": "Độ dày viền",
     "chooseBorderWidth": "Chọn độ dày viền",
     "chooseFontSize": "Chọn cỡ chữ",
+    "chooseLineHeight": "Chọn chiều cao dòng",
     "emphasis": "Dấu nhấn",
     "emphasisMarks": {
       "circle": "Tròn đặc",
@@ -246,6 +247,7 @@
     },
     "fontWeight": "Độ đậm",
     "horizontal": "Ngang",
+    "lineHeight": "Chiều cao dòng",
     "opacity": "Độ mờ đục",
     "orientation": "Hướng ký tự",
     "orientations": {
